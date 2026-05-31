@@ -37,29 +37,43 @@ exports.activate = activate;
 exports.deactivate = deactivate;
 const vscode = __importStar(require("vscode"));
 const child_process_1 = require("child_process");
+const path = __importStar(require("path"));
 const store_1 = require("./core/store");
 const dispatcher_1 = require("./core/dispatcher");
 const watcher_1 = require("./core/watcher");
 const adapters_1 = require("./adapters");
 const inject_1 = require("./core/inject");
-const OPEN_COMMANDS = ['composer.startComposerPrompt'];
-const FOCUS_COMMANDS = ['aichat.newfollowupaction'];
-const SUBMIT_COMMANDS = ['composer.submitComposerPrompt', 'aichat.submitFollowupAction', 'composer.sendPrompt', 'cursor.chat.send'];
+const OPEN_COMMANDS = [
+    'composer.startComposerPrompt',
+    'composer.newAgentChat',
+    'aichat.openSidebarChat',
+];
+const FOCUS_COMMANDS = [
+    'aichat.newfollowupaction',
+    'composer.focusComposer',
+    'workbench.action.focusActiveEditorGroup',
+];
+const SUBMIT_COMMANDS = [
+    'composer.submitComposerPrompt',
+    'aichat.submitFollowupAction',
+    'composer.sendPrompt',
+    'composer.startGeneration',
+    'cursor.chat.send',
+    'workbench.action.chat.submit',
+];
 const SEND_KEYBIND = 'cursor.sendKeyBinding';
+const INJECT_ATTEMPTS = 3;
 function activate(ctx) {
     console.log('[Autopilot] Extension activation started');
     try {
-        // Register the cursorInject.send command with robust injection logic
         const cursorInjectDisposable = vscode.commands.registerCommand('cursorInject.send', async (text) => {
             console.log('[cursorInject] Command executed with text:', text);
-            // If no text provided, prompt user for input
             if (!text) {
                 text = await vscode.window.showInputBox({
                     prompt: 'Enter text to inject into Cursor Chat',
                     placeHolder: 'Type your message here...'
                 });
             }
-            // If user cancelled or provided empty text, return
             if (!text || text.trim() === '') {
                 console.log('[cursorInject] No text provided, cancelling...');
                 return;
@@ -68,7 +82,6 @@ function activate(ctx) {
         });
         ctx.subscriptions.push(cursorInjectDisposable);
         console.log('[Autopilot] cursorInject.send command registered successfully');
-        // Register a test command for easier testing
         const testDisposable = vscode.commands.registerCommand('autopilot.test', async () => {
             const testMessage = `Test message from Autopilot ${new Date().toLocaleTimeString()} 🚀`;
             vscode.window.showInformationMessage(`Testing injection: ${testMessage}`);
@@ -76,11 +89,9 @@ function activate(ctx) {
         });
         ctx.subscriptions.push(testDisposable);
         console.log('[Autopilot] autopilot.test command registered successfully');
-        // Load configuration (this will auto-create .autopilot.json if it doesn't exist)
         const store = (0, store_1.load)();
         console.log('[Autopilot] Configuration loaded:', JSON.stringify(store, null, 2));
         const actives = [];
-        // Check if user needs to configure adapters
         const needsConfiguration = store.adapters.some((name) => {
             const config = store[name];
             if (name === 'telegram') {
@@ -139,7 +150,6 @@ function activate(ctx) {
         else {
             console.log('[Autopilot] File watcher not initialized - no workspace folder');
         }
-        // Show status message
         const statusMessage = needsConfiguration
             ? `Autopilot ${store.enabled ? 'ON' : 'OFF'} | adapters: ${store.adapters.join(',')} | ⚠️ Configuration needed`
             : `Autopilot ${store.enabled ? 'ON' : 'OFF'} | adapters: ${store.adapters.join(',')} | ✅ Ready`;
@@ -154,91 +164,163 @@ function activate(ctx) {
 async function injectTextToChat(text) {
     console.log('[cursorInject] Injecting text:', text);
     const cmds = await vscode.commands.getCommands(true);
-    // 1️⃣ Open composer
-    console.log('[cursorInject] Opening composer...');
-    for (const id of OPEN_COMMANDS) {
+    let previousClipboard = '';
+    try {
+        previousClipboard = await vscode.env.clipboard.readText();
+    }
+    catch {
+        previousClipboard = '';
+    }
+    for (let attempt = 1; attempt <= INJECT_ATTEMPTS; attempt++) {
+        console.log(`[cursorInject] Attempt ${attempt}/${INJECT_ATTEMPTS}`);
+        try {
+            await focusApplicationWindow(false);
+            await runFirstAvailable(cmds, FOCUS_COMMANDS);
+            await delay(150);
+            if (attempt === 1) {
+                const injected = await tryDirectInject(cmds, text);
+                if (injected) {
+                    await trySubmitAll(cmds);
+                    await focusApplicationWindow(true);
+                    return;
+                }
+            }
+            await runFirstAvailable(cmds, OPEN_COMMANDS);
+            await delay(300);
+            await runFirstAvailable(cmds, FOCUS_COMMANDS);
+            await delay(200);
+            console.log('[cursorInject] Pasting text...');
+            await vscode.env.clipboard.writeText(text);
+            if (cmds.includes(SEND_KEYBIND)) {
+                await vscode.commands.executeCommand(SEND_KEYBIND, {
+                    text: process.platform === 'darwin' ? 'cmd+v' : 'ctrl+v'
+                });
+            }
+            else {
+                await vscode.commands.executeCommand('editor.action.clipboardPasteAction');
+            }
+            await delay(150);
+            await trySubmitAll(cmds);
+            await focusApplicationWindow(true);
+            await delay(200);
+        }
+        catch (err) {
+            console.warn(`[cursorInject] Attempt ${attempt} error:`, err);
+        }
+        if (attempt < INJECT_ATTEMPTS) {
+            await delay(400);
+        }
+    }
+    if (previousClipboard) {
+        try {
+            await vscode.env.clipboard.writeText(previousClipboard);
+        }
+        catch {
+            // ignore
+        }
+    }
+}
+async function runFirstAvailable(cmds, ids) {
+    for (const id of ids) {
         if (cmds.includes(id)) {
             await vscode.commands.executeCommand(id);
             console.log(`[cursorInject] Executed: ${id}`);
-            break;
+            return true;
         }
     }
-    await delay(300);
-    // 2️⃣ Focus composer
-    console.log('[cursorInject] Focusing composer...');
-    for (const id of FOCUS_COMMANDS) {
-        if (cmds.includes(id)) {
-            await vscode.commands.executeCommand(id);
-            console.log(`[cursorInject] Executed: ${id}`);
-            break;
+    return false;
+}
+async function tryDirectInject(cmds, text) {
+    const candidates = [
+        ['composer.startComposerPrompt', { text }],
+        ['composer.startComposerPrompt', { prompt: text }],
+        ['composer.newAgentChat', { text }],
+        ['workbench.action.chat.open', text],
+    ];
+    for (const [id, arg] of candidates) {
+        if (!cmds.includes(id))
+            continue;
+        try {
+            await vscode.commands.executeCommand(id, arg);
+            console.log(`[cursorInject] Direct inject via ${id}`);
+            await delay(200);
+            return true;
+        }
+        catch (err) {
+            console.warn(`[cursorInject] Direct inject ${id} failed:`, err);
         }
     }
-    await delay(200);
-    // 3️⃣ Paste text
-    console.log('[cursorInject] Pasting text...');
-    await vscode.env.clipboard.writeText(text);
-    if (cmds.includes(SEND_KEYBIND)) {
-        await vscode.commands.executeCommand(SEND_KEYBIND, {
-            text: process.platform === 'darwin' ? 'cmd+v' : 'ctrl+v'
-        });
-    }
-    else {
-        await vscode.commands.executeCommand('editor.action.clipboardPasteAction');
-    }
-    await delay(100);
-    // 4️⃣ Submit prompt — try in‑IDE routes first
+    return false;
+}
+async function trySubmitAll(cmds) {
     console.log('[cursorInject] Submitting...');
-    let submitted = false;
+    let any = false;
     for (const id of SUBMIT_COMMANDS) {
-        if (cmds.includes(id)) {
+        if (!cmds.includes(id))
+            continue;
+        try {
             await vscode.commands.executeCommand(id);
             console.log(`[cursorInject] Submitted via: ${id}`);
-            submitted = true;
-            break;
+            any = true;
+        }
+        catch (err) {
+            console.warn(`[cursorInject] Submit ${id} failed:`, err);
+        }
+        await delay(80);
+    }
+    if (cmds.includes(SEND_KEYBIND)) {
+        const keys = process.platform === 'darwin'
+            ? ['cmd+enter', 'enter']
+            : process.platform === 'win32'
+                ? ['enter', 'ctrl+enter']
+                : ['ctrl+enter', 'enter'];
+        for (const key of keys) {
+            try {
+                await vscode.commands.executeCommand(SEND_KEYBIND, { text: key });
+                console.log(`[cursorInject] Keybind: ${key}`);
+                any = true;
+            }
+            catch (err) {
+                console.warn(`[cursorInject] Keybind ${key} failed:`, err);
+            }
+            await delay(80);
         }
     }
-    if (!submitted && cmds.includes(SEND_KEYBIND)) {
-        await vscode.commands.executeCommand(SEND_KEYBIND, {
-            text: process.platform === 'darwin' ? 'cmd+enter' : 'ctrl+enter'
+    return any;
+}
+async function focusApplicationWindow(submitOnly) {
+    console.log(`[cursorInject] Focus window (submitOnly=${submitOnly})`);
+    if (process.platform === 'win32') {
+        const script = path.join(__dirname, '..', 'scripts', 'win-focus-and-submit.ps1');
+        const args = submitOnly ? ' -SubmitOnly' : '';
+        await execPromise(`powershell -NoProfile -ExecutionPolicy Bypass -File "${script}"${args}`).catch(err => {
+            console.warn('[cursorInject] Windows focus script failed:', err);
+            const legacy = path.join(__dirname, '..', 'scripts', 'win-submit.ps1');
+            return execPromise(`powershell -NoProfile -ExecutionPolicy Bypass -File "${legacy}"`).catch(() => { });
         });
-        console.log('[cursorInject] Submitted via keybind');
-        submitted = true;
     }
-    if (!submitted) {
-        console.log('[cursorInject] Fallback → OS‑level Cmd/Ctrl+Enter');
-        await osLevelSend();
+    else if (process.platform === 'darwin') {
+        await execPromise(`osascript -e 'tell application "Cursor" to activate'`);
+        await delay(250);
+        if (submitOnly) {
+            await execPromise(`osascript -e 'tell application "System Events" to keystroke return using {command down}'`);
+        }
+    }
+    else if (process.platform === 'linux') {
+        await execPromise(`wmctrl -a "Cursor"`).catch(() => { });
+        await delay(250);
+        if (submitOnly) {
+            await execPromise(`xdotool key ctrl+Return`).catch(() => { });
+        }
     }
 }
 function delay(ms) {
     return new Promise(r => setTimeout(r, ms));
-}
-async function osLevelSend() {
-    console.log('[cursorInject] Using OS-level fallback...');
-    if (process.platform === 'darwin') {
-        // First, bring Cursor to front
-        await execPromise(`osascript -e 'tell application "Cursor" to activate'`);
-        await delay(200); // Wait for app to come to front
-        // Then send the keystroke
-        await execPromise(`osascript -e 'tell application "System Events" to keystroke return using {command down}'`);
-        console.log('[cursorInject] Sent Cmd+Enter via AppleScript');
-    }
-    else if (process.platform === 'linux') {
-        // For Linux, we need to focus the window first
-        await execPromise(`wmctrl -a "Cursor"`);
-        await delay(200);
-        await execPromise(`xdotool key ctrl+Return`);
-        console.log('[cursorInject] Sent Ctrl+Enter via xdotool');
-    }
-    else {
-        vscode.window.showWarningMessage('OS‑level fallback not implemented for this platform. Please press Enter manually.');
-    }
 }
 function execPromise(cmd) {
     return new Promise((resolve, reject) => {
         (0, child_process_1.exec)(cmd, (err) => (err ? reject(err) : resolve()));
     });
 }
-const isMac = () => process.platform === 'darwin';
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function deactivate() { }
 //# sourceMappingURL=extension.js.map

@@ -7,72 +7,69 @@ export function watch() {
   const root = vscode.workspace.workspaceFolders?.[0];
   if (!root) return;
 
-  // watch "./tmp/summary-*.json"
   const tmpDir = path.join(root.uri.fsPath, 'tmp');
   const pattern = new vscode.RelativePattern(tmpDir, 'summary-*.json');
   const watcher = vscode.workspace.createFileSystemWatcher(pattern);
 
-  const safeRead = (u: vscode.Uri) => {
-    try { 
-      const content = fs.readFileSync(u.fsPath, 'utf8');
-      console.log(`[Autopilot] Reading file: ${u.fsPath}, content: ${content}`);
-      
+  const safeRead = (filePath: string) => {
+    try {
+      const content = fs.readFileSync(filePath, 'utf8');
+      console.log(`[Autopilot] Reading file: ${filePath}, content: ${content}`);
+
       const parsed = JSON.parse(content);
-      
-      // Require at least one supported payload field
+
       if (!parsed.message && !parsed.summary && !parsed.current_status) {
-        console.error(`[Autopilot] Invalid JSON structure in ${u.fsPath}: missing message, summary, or current_status`);
+        console.error(`[Autopilot] Invalid JSON structure in ${filePath}: missing message, summary, or current_status`);
         return null;
       }
-      
+
       return parsed;
     } catch (error) {
-      console.error(`[Autopilot] Error reading/parsing file ${u.fsPath}:`, error);
+      console.error(`[Autopilot] Error reading/parsing file ${filePath}:`, error);
       return null;
     }
   };
 
-  // Track processed files to avoid duplicates
   const processedFiles = new Set<string>();
-  
-  // Get existing files and mark them as processed (don't send them)
+
   try {
     if (fs.existsSync(tmpDir)) {
       const existingFiles = fs.readdirSync(tmpDir)
         .filter(file => file.startsWith('summary-') && file.endsWith('.json'))
         .map(file => path.join(tmpDir, file));
-      
-      existingFiles.forEach(filePath => {
-        processedFiles.add(filePath);
-      });
-      
+
+      existingFiles.forEach(filePath => processedFiles.add(filePath));
       console.log(`[Autopilot] Marked ${existingFiles.length} existing summary files as processed`);
     }
   } catch (error) {
     console.error('[Autopilot] Error reading existing files:', error);
   }
 
-  watcher.onDidCreate(u => { 
-    if (!processedFiles.has(u.fsPath)) {
-      const d = safeRead(u); 
-      if (d) {
-        processedFiles.add(u.fsPath);
-        pub('summary', d);
-        console.log('[Autopilot] Processing new summary file:', u.fsPath);
-      }
+  const tryProcess = (filePath: string, label: string) => {
+    if (processedFiles.has(filePath)) return;
+    const d = safeRead(filePath);
+    if (d) {
+      processedFiles.add(filePath);
+      pub('summary', d);
+      console.log(`[Autopilot] Processing ${label}:`, filePath);
     }
-  });
-  
-  watcher.onDidChange(u => { 
-    if (!processedFiles.has(u.fsPath)) {
-      const d = safeRead(u); 
-      if (d) {
-        processedFiles.add(u.fsPath);
-        pub('summary', d);
-        console.log('[Autopilot] Processing changed summary file:', u.fsPath);
-      }
-    }
-  });
+  };
 
-  return watcher;
+  watcher.onDidCreate(u => tryProcess(u.fsPath, 'new summary file'));
+  watcher.onDidChange(u => tryProcess(u.fsPath, 'changed summary file'));
+
+  // Polling fallback — VS Code watcher often misses agent-written files on Windows
+  const poll = setInterval(() => {
+    try {
+      if (!fs.existsSync(tmpDir)) return;
+      for (const file of fs.readdirSync(tmpDir)) {
+        if (!file.startsWith('summary-') || !file.endsWith('.json')) continue;
+        tryProcess(path.join(tmpDir, file), 'polled summary file');
+      }
+    } catch (error) {
+      console.error('[Autopilot] Poll error:', error);
+    }
+  }, 3000);
+
+  return vscode.Disposable.from(watcher, { dispose: () => clearInterval(poll) });
 }

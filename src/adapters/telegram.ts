@@ -118,14 +118,28 @@ export default function Telegram(cfg: any): Adapter {
         console.log('[Telegram] Sending message:', s);
         
         const body = formatNotificationBody(s);
-        const message = `${body}\n\n_${REPLY_FOOTER}_`;
-        
-        const result = await bot.sendMessage(cfg.chatId, message, { 
-          parse_mode: 'Markdown',
-          disable_web_page_preview: true
-        });
-        
-        console.log('[Telegram] Message sent successfully:', result.message_id);
+        const footer = s.message
+          ? '\n\nReply with instructions, or 1 to continue.'
+          : `\n\n_${REPLY_FOOTER}_`;
+        const message = `${body}${footer}`;
+        const opts: TelegramBot.SendMessageOptions = { disable_web_page_preview: true };
+        if (!s.message) {
+          opts.parse_mode = 'Markdown';
+        }
+        try {
+          const result = await bot.sendMessage(cfg.chatId, message, opts);
+          console.log('[Telegram] Message sent successfully:', result.message_id);
+        } catch (sendErr) {
+          if (opts.parse_mode) {
+            console.warn('[Telegram] Markdown send failed, retrying plain text');
+            const plain = await bot.sendMessage(cfg.chatId, `${body}\n\n${REPLY_FOOTER}`, {
+              disable_web_page_preview: true
+            });
+            console.log('[Telegram] Plain text sent:', plain.message_id);
+          } else {
+            throw sendErr;
+          }
+        }
       } catch (error: any) {
         console.error('[Telegram] Failed to send message:', error);
         
