@@ -198,7 +198,11 @@ async function injectTextToChat(text: string) {
   }
 
   if (previousClipboard) {
-    await vscode.env.clipboard.writeText(previousClipboard).catch(() => {});
+    try {
+      await vscode.env.clipboard.writeText(previousClipboard);
+    } catch {
+      // ignore
+    }
   }
 }
 
