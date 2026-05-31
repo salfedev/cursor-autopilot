@@ -19,9 +19,9 @@ export function watch() {
       
       const parsed = JSON.parse(content);
       
-      // 验证必要字段
-      if (!parsed.summary && !parsed.current_status) {
-        console.error(`[Autopilot] Invalid JSON structure in ${u.fsPath}: missing summary or current_status`);
+      // Require at least one supported payload field
+      if (!parsed.message && !parsed.summary && !parsed.current_status) {
+        console.error(`[Autopilot] Invalid JSON structure in ${u.fsPath}: missing message, summary, or current_status`);
         return null;
       }
       

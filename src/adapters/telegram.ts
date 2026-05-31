@@ -1,5 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { Adapter } from '.';
+import { formatNotificationBody, REPLY_FOOTER } from '../core/notify';
 
 export default function Telegram(cfg: any): Adapter {
   console.log('[Telegram] Initializing adapter with config:', {
@@ -116,7 +117,8 @@ export default function Telegram(cfg: any): Adapter {
       try {
         console.log('[Telegram] Sending message:', s);
         
-        const message = `📝 *Summary*\n${s.summary}\n\n➡️ *Current Status*\n${s.current_status}\n\nReply 1=continue or type any instruction to continue building`;
+        const body = formatNotificationBody(s);
+        const message = `${body}\n\n_${REPLY_FOOTER}_`;
         
         const result = await bot.sendMessage(cfg.chatId, message, { 
           parse_mode: 'Markdown',

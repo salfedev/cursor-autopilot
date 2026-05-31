@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { exec } from 'child_process';
+import * as path from 'path';
 import { load } from './core/store';
 import { sub } from './core/dispatcher';
 import { watch } from './core/watcher';
@@ -184,11 +185,17 @@ async function injectTextToChat(text: string) {
   }
 
   if (!submitted && cmds.includes(SEND_KEYBIND)) {
-    await vscode.commands.executeCommand(SEND_KEYBIND, {
-      text: process.platform === 'darwin' ? 'cmd+enter' : 'ctrl+enter'
-    });
-    console.log('[cursorInject] Submitted via keybind');
-    submitted = true;
+    const submitKey = process.platform === 'darwin'
+      ? 'cmd+enter'
+      : process.platform === 'win32'
+        ? 'enter'
+        : 'ctrl+enter';
+    await vscode.commands.executeCommand(SEND_KEYBIND, { text: submitKey });
+    console.log(`[cursorInject] Submitted via keybind: ${submitKey}`);
+    // Windows keybind often exists but does not submit — keep OS fallback
+    if (process.platform !== 'win32') {
+      submitted = true;
+    }
   }
 
   if (!submitted) {
@@ -218,6 +225,10 @@ async function osLevelSend() {
     await delay(200);
     await execPromise(`xdotool key ctrl+Return`);
     console.log('[cursorInject] Sent Ctrl+Enter via xdotool');
+  } else if (process.platform === 'win32') {
+    const script = path.join(__dirname, '..', 'scripts', 'win-submit.ps1');
+    await execPromise(`powershell -NoProfile -ExecutionPolicy Bypass -File "${script}"`);
+    console.log('[cursorInject] Sent Enter via PowerShell SendKeys (Windows)');
   } else {
     vscode.window.showWarningMessage('OS‑level fallback not implemented for this platform. Please press Enter manually.');
   }

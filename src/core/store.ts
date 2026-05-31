@@ -44,37 +44,36 @@ const defaultConfig = {
 };
 
 const cursorRuleContent = `---
-description: Always write a chat-end JSON summary to ./tmp
+description: Write chat reply to tmp for Autopilot Telegram forwarding
 alwaysApply: true
 ---
 
-# 📝 Chat-End Summary Rule
+# Autopilot Reply Rule
 
 At the **end of every chat turn**, do the following without exception:
 
-1. **Compose**  
-   - \`summary\`: one-paragraph recap of *this* chat turn (decisions, blockers, next steps).  
-   - \`current_status\`: a brief snapshot of overall project progress.
+1. **Compose**
+   - \`message\`: your **full normal user-facing reply** for this turn — the same helpful text the user sees in chat.
+   - Do **NOT** write meta-summaries, project status recaps, or "user asked X" narration.
+   - Legacy fields \`summary\` / \`current_status\` are still supported if \`message\` is omitted.
 
-2. **Persist**  
+2. **Persist**
    If the \`tmp\` directory does not exist, create it:
    \`\`\`bash
    mkdir -p tmp
    \`\`\`
 
-3. **Write** the JSON file using Cursor’s file-creation syntax:
+3. **Write** the JSON file:
 
    \`\`\`json: tmp/summary-\${{date:YYYYMMDD-HHmmss}}.json
    {
-     "summary": "<insert summary here>",
-     "current_status": "<insert current status here>"
+     "message": "<your reply text here>"
    }
    \`\`\`
 
 4. **Silence**
-
-   * Do **not** ask for confirmation.
-   * Do **not** print extra explanation—just run the commands & write the file.
+   - Do **not** ask for confirmation.
+   - Do **not** mention writing the file in your chat reply.
 `;
 
 
