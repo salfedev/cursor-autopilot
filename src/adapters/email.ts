@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { Adapter } from '.';
+import { formatNotificationBody, REPLY_FOOTER } from '../core/notify';
 
 export default function Email(cfg: any): Adapter {
   /* ---------- resolve runtime cfg ---------- */
@@ -75,8 +76,8 @@ export default function Email(cfg: any): Adapter {
         const result = await smtp.sendMail({
           from: cfg.user,
           to:   cfg.to,
-          subject: '[Cursor] Summary',
-          text: `${s.summary}\nCurrent Status\n${s.current_status}\n\nReply 1=continue or type any instruction to continue building`
+          subject: '[Cursor] Autopilot',
+          text: `${formatNotificationBody(s)}\n\n${REPLY_FOOTER}`
         });
         
         console.log('[EmailAdapter] Email sent successfully, messageId:', result.messageId);

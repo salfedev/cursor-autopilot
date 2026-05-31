@@ -1,5 +1,6 @@
 import { Adapter } from '.';
 import * as Lark from '@larksuiteoapi/node-sdk';
+import { formatNotificationBody, REPLY_FOOTER } from '../core/notify';
 
 interface FeishuConfig {
   appId: string;
@@ -200,24 +201,14 @@ export default function Feishu(cfg: FeishuConfig): Adapter {
               {
                 tag: 'div',
                 text: {
-                  content: `📝 **摘要**\n${s.summary}`,
-                  tag: 'lark_md',
-                },
-              },
-              {
-                tag: 'hr',
-              },
-              {
-                tag: 'div',
-                text: {
-                  content: `➡️ **项目进度**\n${s.current_status}`,
+                  content: formatNotificationBody(s),
                   tag: 'lark_md',
                 },
               },
               {
                 tag: 'div',
                 text: {
-                  content: '\n回复：1=继续 或者回复任何指令 ',
+                  content: REPLY_FOOTER,
                   tag: 'plain_text',
                 },
               },
